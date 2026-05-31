@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Ambiente virtual (uv)
+.venv/
+
+# Configurações locais do Claude Code
+.claude/settings.local.json
+
+# Modelos baixados / dados de runtime
+*.bin
+*.pt
+*.onnx

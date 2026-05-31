@@ -1,0 +1,81 @@
+[project]
+name = "translator-assistant"
+version = "0.1.0"
+description = "Real-time screen + audio translator with invisible meeting assistant overlay"
+requires-python = ">=3.11"
+
+# ── Phase 1: Overlay invisível (instala com: uv sync) ──────────────────────
+dependencies = [
+    "PyQt6>=6.7.0",
+    "loguru>=0.7.0",
+    "pydantic>=2.8.0",
+    "keyboard>=0.13.5",
+]
+
+# ── Fases opcionais (instala com: uv sync --extra phaseN) ──────────────────
+[project.optional-dependencies]
+
+# Phase 2 — Captura de áudio + Speech-to-Text
+phase2 = [
+    "numpy>=2.0.0",
+    "sounddevice>=0.5.5",
+    "faster-whisper>=1.2.1",
+    "pyaudiowpatch>=0.2.12.8",
+]
+
+# Phase 3 — Tradução de texto
+phase3 = [
+    "argostranslate>=1.9.6",
+    "deep-translator>=1.11.4",
+]
+
+# Phase 4 — Captura de tela + OCR (latim, cirílico, árabe, etc.)
+phase4 = [
+    "mss>=9.0.2",
+    "Pillow>=10.4.0",
+    "easyocr>=1.7.2",
+]
+
+# Phase 4 CJK — OCR para Chinês, Japonês, Coreano (kanji, kana, hangul)
+phase4-cjk = [
+    "paddlepaddle>=2.6.2",
+    "paddleocr>=2.8.1",
+]
+
+# Phase 5 — Assistente de reunião (LLM + RAG)
+phase5 = [
+    "ollama>=0.3.0",
+    "spacy>=3.8.0",
+    "chromadb>=0.5.0",
+    "httpx>=0.27.0",
+]
+
+# Tudo de uma vez
+all = [
+    "translator-assistant[phase2,phase3,phase4,phase5]",
+]
+
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.6.0",
+    "mypy>=1.11.0",
+]
+
+[project.scripts]
+translator-assistant = "translator_assistant.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/translator_assistant"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+ignore = ["E501"]
