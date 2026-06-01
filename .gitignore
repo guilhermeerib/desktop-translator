@@ -12,6 +12,9 @@ __pycache__/
 # Configurações locais do Claude Code
 .claude/settings.local.json
 
+# Configuração local do app (gerada na 1ª execução, por máquina/usuário)
+config.local.toml
+
 # Modelos baixados / dados de runtime
 *.bin
 *.pt

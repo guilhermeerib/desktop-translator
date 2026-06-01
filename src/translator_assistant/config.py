@@ -5,8 +5,11 @@ Todas as fases leem daqui — altere aqui para ajustar comportamento global.
 from __future__ import annotations
 
 import platform
-from dataclasses import dataclass, field
+import tomllib
+from dataclasses import dataclass, field, fields
 from pathlib import Path
+
+from loguru import logger
 
 PLATFORM: str = platform.system()  # "Windows" | "Linux" | "Darwin"
 
@@ -94,4 +97,83 @@ class AppConfig:
         (self.data_dir / "embeddings").mkdir(exist_ok=True)
 
 
-config = AppConfig()
+# ── Configuração local (não versionada no git) ────────────────────────────
+# Um arquivo `config.local.toml` na raiz do projeto sobrescreve os defaults
+# acima. É gerado automaticamente na primeira execução e está no .gitignore,
+# então cada máquina/usuário ajusta sem alterar código rastreado.
+
+_LOCAL_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config.local.toml"
+
+# seção no TOML -> atributo em AppConfig
+_SECTIONS: dict[str, str] = {
+    "audio": "audio",
+    "stt": "stt",
+    "translation": "translation",
+    "ocr": "ocr",
+    "overlay": "overlay",
+    "llm": "llm",
+}
+
+
+def _apply_overrides(cfg: AppConfig, data: dict) -> None:
+    for section, attr in _SECTIONS.items():
+        table = data.get(section)
+        if not isinstance(table, dict):
+            continue
+        target = getattr(cfg, attr)
+        for key, value in table.items():
+            if hasattr(target, key):
+                setattr(target, key, value)
+            else:
+                logger.warning(f"config.local.toml: '{section}.{key}' desconhecido — ignorado")
+    if "data_dir" in data:
+        cfg.data_dir = Path(data["data_dir"])
+
+
+def _toml_value(v: object) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    return '"' + str(v).replace('"', '\\"') + '"'
+
+
+def _generate_local_template(cfg: AppConfig, path: Path) -> None:
+    lines = [
+        "# Configuração local do Translator Assistant",
+        "# Este arquivo NÃO é versionado no git — edite à vontade.",
+        "# Sobrescreve os defaults de config.py. Apague o que não quiser mudar.",
+        "",
+    ]
+    for section, attr in _SECTIONS.items():
+        target = getattr(cfg, attr)
+        lines.append(f"[{section}]")
+        for f in fields(target):
+            value = getattr(target, f.name)
+            if value is None:
+                # TOML não tem null — deixa comentado (ausente = automático)
+                lines.append(f'# {f.name} = "en"   # ausente = automático (auto-detecção)')
+            else:
+                lines.append(f"{f.name} = {_toml_value(value)}")
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _load_config() -> AppConfig:
+    cfg = AppConfig()
+    try:
+        if _LOCAL_CONFIG_PATH.exists():
+            with open(_LOCAL_CONFIG_PATH, "rb") as fh:
+                _apply_overrides(cfg, tomllib.load(fh))
+            logger.info(f"Config local aplicada: {_LOCAL_CONFIG_PATH.name}")
+        else:
+            _generate_local_template(cfg, _LOCAL_CONFIG_PATH)
+            logger.info(f"Config local gerada: {_LOCAL_CONFIG_PATH} — edite para personalizar")
+    except Exception as e:
+        logger.warning(f"Falha ao processar config local ({_LOCAL_CONFIG_PATH.name}): {e}")
+    return cfg
+
+
+config = _load_config()

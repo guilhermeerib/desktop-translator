@@ -22,8 +22,8 @@ class _OverlayBridge(QObject):
     Ponte thread-safe entre worker threads e o overlay (Qt main thread).
     Sinais são sempre despachados na main thread via Qt event loop.
     """
-    audio_signal = pyqtSignal(str, str)   # translated, original
-    status_signal = pyqtSignal(bool, str) # ok, message
+    audio_signal = pyqtSignal(str, str, str)  # original, translation, language
+    status_signal = pyqtSignal(bool, str)     # ok, message
 
     def __init__(self, overlay: BaseOverlay) -> None:
         super().__init__()
@@ -70,10 +70,10 @@ class TranslationMode:
             self._stt = STTEngine()
             self._stt.load()
 
-            # Phase 3: descomente quando translator estiver implementado
-            # from translator_assistant.core.translator import Translator
-            # self._translator = Translator()
-            # self._translator.setup()
+            # Phase 3 — tradução (online via deep-translator por padrão)
+            from translator_assistant.core.translator import Translator
+            self._translator = Translator()
+            self._translator.setup()
 
             self._audio = get_audio_capture()
             self._audio.start(self._on_audio_chunk)
@@ -94,20 +94,19 @@ class TranslationMode:
         try:
             result = self._stt.transcribe(audio)
 
-            if not result.text.strip():
+            text = result.text.strip()
+            if not text:
                 return  # silêncio ou sem fala detectada
 
-            # Phase 3: tradução real
-            if self._translator is not None:
-                translated = self._translator.translate(
-                    result.text, source=result.language
-                )
-            else:
-                # Sem tradução ainda — exibe original em ambos os campos
-                translated = result.text
+            lang = result.language
+
+            # Traduz para o idioma alvo (a menos que já esteja nele).
+            translation = ""
+            if self._translator is not None and lang != config.translation.target_lang:
+                translation = self._translator.translate(text, source=lang)
 
             # Atualiza overlay na main thread via sinal Qt
-            self._bridge.audio_signal.emit(translated, result.text)
+            self._bridge.audio_signal.emit(text, translation, lang)
 
         except Exception as e:
             logger.error(f"Erro no pipeline de áudio: {e}")

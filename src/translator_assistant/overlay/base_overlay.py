@@ -79,7 +79,7 @@ class BaseOverlay(QWidget):
         self._resize_start_geom: QRect | None = None
         self._user_positioned = False
         self._user_sized = False
-        self._audio_entries: list[tuple[str, str]] = []  # (translated, original)
+        self._audio_entries: list[tuple[str, str, str]] = []  # (language, original, translation)
         self._setup_window_flags()
         self._setup_geometry()
         self._setup_ui()
@@ -310,11 +310,11 @@ class BaseOverlay(QWidget):
         self._dot.setStyleSheet("color: #3dc87a; font-size: 9px;" if ok else "color: #e8a44e; font-size: 9px;")
         self._status_lbl.setText(message)
 
-    def update_audio(self, translated: str, original: str = "") -> None:
-        translated = translated.strip()
-        if not translated:
+    def update_audio(self, original: str, translation: str = "", language: str = "") -> None:
+        original = original.strip()
+        if not original:
             return
-        self._audio_entries.append((translated, original.strip()))
+        self._audio_entries.append((language.strip(), original, translation.strip()))
         self._rebuild_audio_html()
         self._reflow()
 
@@ -322,22 +322,34 @@ class BaseOverlay(QWidget):
         self._audio_entries.clear()
         self._audio_lbl.setText("🎤  aguardando áudio...")
 
+    @staticmethod
+    def _lang_badge(language: str) -> str:
+        code = (language or "??").upper()
+        return (
+            f'<span style="background-color:#1e6a4a; color:#bdf0d2; '
+            f'font-size:10px; font-weight:bold;">&nbsp;{html.escape(code)}&nbsp;</span>'
+        )
+
     def _rebuild_audio_html(self) -> None:
         # Lembra se o usuário estava no fim antes de adicionar (para auto-scroll)
         sb = self._audio_scroll.verticalScrollBar()
         at_bottom = sb.value() >= sb.maximum() - 4
 
         parts: list[str] = []
-        for translated, original in self._audio_entries:
+        for language, original, translation in self._audio_entries:
+            # Linha: [BADGE]  frase transcrita (idioma original)
             parts.append(
-                f'<div style="color:#5bc4e8;">🎤&nbsp;{html.escape(translated)}</div>'
+                f'<div>{self._lang_badge(language)}'
+                f'<span style="color:#5bc4e8; font-size:13px;">'
+                f'&nbsp;&nbsp;{html.escape(original)}</span></div>'
             )
-            if original and original != translated:
+            # Abaixo: tradução para o idioma alvo
+            if translation and translation != original:
                 parts.append(
-                    f'<div style="color:#3a6a7a; margin-left:14px;">'
-                    f'↳&nbsp;{html.escape(original)}</div>'
+                    f'<div style="color:#8ac84e; font-size:12px; margin-left:18px;">'
+                    f'↳&nbsp;{html.escape(translation)}</div>'
                 )
-            parts.append('<div style="font-size:4px;">&nbsp;</div>')  # espaçamento
+            parts.append('<div style="font-size:5px;">&nbsp;</div>')  # espaçamento
         self._audio_lbl.setText("".join(parts))
 
         if at_bottom:

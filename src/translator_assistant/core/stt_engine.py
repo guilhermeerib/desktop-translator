@@ -66,7 +66,7 @@ class STTEngine:
         t0 = time.perf_counter()
         segments, info = self._model.transcribe(
             audio,
-            language=config.stt.language,
+            language=config.stt.language or None,  # "" ou None → auto-detecção
             vad_filter=True,
             vad_parameters={
                 "min_silence_duration_ms": 500,
