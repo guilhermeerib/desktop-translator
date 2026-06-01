@@ -120,6 +120,33 @@ cair nas `dependencies` principais — revisar e mover para a fase correta se ne
 - **Plataforma**: sempre usar `PLATFORM` de `config.py` para branch Windows/Linux.
   Nunca `sys.platform` direto nos módulos.
 
+- **Testar a funcionalidade antes de commitar** (obrigatório): nenhum commit sem
+  exercer o que mudou. Rode `uv run pytest` e valide o **comportamento real**, não
+  só o import. Escreva o teste junto com a mudança (TDD) e salve-o em `tests/` —
+  **não** crie scripts `_scratch_*` temporários. Hardware/rede são simulados
+  (Qt offscreen, streams falsos, backends mockados), então tudo roda headless.
+
+---
+
+## Testes
+
+```powershell
+uv run pytest                        # roda toda a suíte (tests/)
+uv run pytest tests/test_overlay.py  # um arquivo
+uv run pytest -k reabre -q           # filtra por nome do teste
+```
+
+Precisa das deps de teste + Phase 2/3: `uv sync --extra dev --extra phase2 --extra phase3`.
+Os testes não exigem áudio, display nem internet — `tests/conftest.py` força o Qt
+em modo `offscreen` e os testes de áudio/tradução usam fakes/mocks.
+
+| Arquivo | Cobre |
+|---------|-------|
+| `tests/test_config.py` | overrides do `config.local.toml`, `None`→auto |
+| `tests/test_translator.py` | skip mesmo idioma, escolha de backend |
+| `tests/test_audio_capture.py` | **regressão**: reabre ao trocar saída de áudio |
+| `tests/test_overlay.py` | badge de idioma, tradução abaixo, histórico |
+
 ---
 
 ## Validação estática (sem rodar o app)
