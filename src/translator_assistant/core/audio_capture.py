@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from abc import ABC, abstractmethod
 from typing import Callable
 
@@ -36,7 +37,8 @@ class WindowsAudioCapture(AudioCapture):
     Captura o mix de saída do Windows — estéreo, fone ou qualquer dispositivo.
     """
 
-    CHUNK = 1024  # frames por leitura
+    CHUNK = 1024     # frames por leitura
+    _MAX_FAILS = 10  # leituras falhas seguidas → reabre no dispositivo atual
 
     def __init__(self) -> None:
         self._p = None
@@ -46,6 +48,8 @@ class WindowsAudioCapture(AudioCapture):
         self._callback_fn: AudioCallback | None = None
         self._buffer: list[np.ndarray] = []
         self._buffer_samples = 0
+        self._channels = 0
+        self._native_rate = 0
         self._target_samples = int(config.audio.sample_rate * config.audio.chunk_duration_s)
 
     # ── Localização do dispositivo loopback ───────────────────────────────────
@@ -89,57 +93,99 @@ class WindowsAudioCapture(AudioCapture):
     # ── Start / Stop ──────────────────────────────────────────────────────────
 
     def start(self, callback: AudioCallback) -> None:
-        import pyaudiowpatch as pyaudio
-
         self._callback_fn = callback
         self._running = True
-
-        device = self._find_loopback()
-        channels = device["maxInputChannels"]
-        native_rate = int(device["defaultSampleRate"])
-        device_idx = device["index"]
-
-        logger.info(f"Abrindo stream: {channels}ch @ {native_rate}Hz")
-
-        self._stream = self._p.open(
-            format=pyaudio.paFloat32,
-            channels=channels,
-            rate=native_rate,
-            input=True,
-            input_device_index=device_idx,
-            frames_per_buffer=self.CHUNK,
-        )
-
-        self._thread = threading.Thread(
-            target=self._read_loop,
-            args=(channels, native_rate),
-            daemon=True,
-        )
+        self._open_stream()
+        self._thread = threading.Thread(target=self._read_loop, daemon=True)
         self._thread.start()
         logger.info(f"Captura de áudio iniciada — chunks de {config.audio.chunk_duration_s}s")
 
-    def _read_loop(self, channels: int, native_rate: int) -> None:
-        """Lê do stream em loop, reamostrar para 16kHz e acumula chunks."""
+    def _open_stream(self) -> None:
+        """Abre o stream no dispositivo de saída padrão atual.
+        _find_loopback() cria um PyAudio novo, que re-enumera os dispositivos —
+        então ao reabrir pegamos a nova saída padrão (fone/alto-falante trocado)."""
         import pyaudiowpatch as pyaudio
 
+        device = self._find_loopback()
+        self._channels = device["maxInputChannels"]
+        self._native_rate = int(device["defaultSampleRate"])
+        logger.info(f"Abrindo stream: {self._channels}ch @ {self._native_rate}Hz")
+
+        self._stream = self._p.open(
+            format=pyaudio.paFloat32,
+            channels=self._channels,
+            rate=self._native_rate,
+            input=True,
+            input_device_index=device["index"],
+            frames_per_buffer=self.CHUNK,
+        )
+
+    def _close_stream(self) -> None:
+        if self._stream:
+            try:
+                self._stream.stop_stream()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+        if self._p:
+            try:
+                self._p.terminate()
+            except Exception:
+                pass
+            self._p = None
+
+    def _reopen(self) -> bool:
+        """Fecha e reabre a captura no dispositivo de saída padrão atual."""
+        self._buffer.clear()
+        self._buffer_samples = 0
+        self._close_stream()
+        for attempt in range(1, 6):
+            if not self._running:
+                return False
+            try:
+                self._open_stream()
+                logger.info("Captura de áudio restabelecida ✓")
+                return True
+            except Exception as e:
+                logger.warning(f"Tentativa {attempt}/5 de reabrir a captura falhou: {e}")
+                time.sleep(1.0)
+        logger.error("Não foi possível reabrir a captura de áudio")
+        return False
+
+    def _read_loop(self) -> None:
+        """Lê do stream em loop, reamostra para 16kHz e acumula chunks.
+
+        Em silêncio o read() apenas bloqueia (sem falha). Quando a saída de
+        áudio é trocada/removida, ele passa a falhar — após algumas falhas
+        seguidas reabrimos no novo dispositivo padrão. Antes o loop só logava
+        e seguia, então a captura parava em silêncio para sempre."""
+        fails = 0
         while self._running:
             try:
                 raw = self._stream.read(self.CHUNK, exception_on_overflow=False)
+                fails = 0
             except Exception as e:
-                if self._running:
-                    logger.warning(f"Erro de leitura de áudio: {e}")
+                if not self._running:
+                    break
+                fails += 1
+                logger.warning(f"Erro de leitura de áudio ({fails}): {e}")
+                if fails >= self._MAX_FAILS and self._reopen():
+                    fails = 0
+                else:
+                    time.sleep(0.1)
                 continue
 
             # float32 raw bytes → numpy
             audio = np.frombuffer(raw, dtype=np.float32)
 
             # Stereo → mono (média dos canais)
-            if channels > 1:
-                audio = audio.reshape(-1, channels).mean(axis=1)
+            if self._channels > 1:
+                audio = audio.reshape(-1, self._channels).mean(axis=1)
 
             # Reamostrar de native_rate → 16kHz se necessário
-            if native_rate != config.audio.sample_rate:
-                audio = self._resample(audio, native_rate, config.audio.sample_rate)
+            if self._native_rate != config.audio.sample_rate:
+                audio = self._resample(audio, self._native_rate, config.audio.sample_rate)
 
             self._buffer.append(audio)
             self._buffer_samples += len(audio)
@@ -170,17 +216,7 @@ class WindowsAudioCapture(AudioCapture):
 
     def stop(self) -> None:
         self._running = False
-        if self._stream:
-            try:
-                self._stream.stop_stream()
-                self._stream.close()
-            except Exception:
-                pass
-        if self._p:
-            try:
-                self._p.terminate()
-            except Exception:
-                pass
+        self._close_stream()
         logger.info("Captura de áudio parada")
 
     def list_loopback_devices(self) -> list[dict]:
